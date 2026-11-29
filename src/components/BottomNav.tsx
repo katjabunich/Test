@@ -7,12 +7,12 @@ import { useT } from "@/lib/i18n/client";
 
 export type NavTab = "today" | "tasks" | "habits" | "stats";
 
-/* Settings lives in the top-right gear (SettingsTrigger), not here —
-   bottom nav stays focused on the four daily-use surfaces. */
+/* Settings lives in the top-right gear (SettingsTrigger), not here.
+   «Привычки» left the nav: daily things are rows on Today now (DailyRow)
+   and are edited by tapping them. The /habits route still exists. */
 const TABS: { id: NavTab; href: string; Icon: keyof typeof Icons; labelKey: string }[] = [
   { id: "today",    href: "/",          Icon: "Sun",      labelKey: "nav.today" },
   { id: "tasks",    href: "/tasks",     Icon: "List",     labelKey: "nav.tasks" },
-  { id: "habits",   href: "/habits",    Icon: "Loop",     labelKey: "nav.habits" },
   { id: "stats",    href: "/stats",     Icon: "BarChart", labelKey: "nav.stats" },
 ];
 
@@ -23,7 +23,7 @@ function activeTabFor(pathname: string): NavTab {
   return "today";
 }
 
-/** Bottom nav per v4 mockup: 5 slots, no labels, central FAB.
+/** Bottom nav: Сегодня · Задачи · [+] · Статистика, each with a label.
     The plus button routes back to the active screen with ?new=1 — pages
     listen for that and open their primary creation modal. */
 export default function BottomNav() {

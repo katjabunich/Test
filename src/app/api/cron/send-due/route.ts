@@ -245,14 +245,15 @@ async function handle(req: NextRequest) {
 
   // Daily digest pass.
   for (const pref of dueDigests) {
-    // Pull the user's open tasks for today: due in the past, due today,
-    // or do_today flagged. Cap at 50 — the digest only previews titles.
+    // Pull the user's tasks for today in the places model (lib/plan.ts):
+    // a deadline that falls today, or picked for today. Nothing older —
+    // the digest never nags about the past. Cap at 50.
     const { data: userTasks } = await admin
       .from("tasks")
-      .select("title, due_date, do_today, created_at")
+      .select("title, due_date, today_date, created_at")
       .eq("user_id", pref.user_id)
       .is("completed_at", null)
-      .or(`due_date.lte.${todayUtc},do_today.eq.true`)
+      .or(`due_date.eq.${todayUtc},today_date.eq.${todayUtc}`)
       .order("due_date", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: true })
       .limit(50);

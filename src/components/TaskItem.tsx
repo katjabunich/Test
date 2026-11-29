@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import type { Sphere, Task } from "@/lib/data";
-import { completeTask, deferTask } from "@/lib/actions";
-import { isPast, isToday, fromIsoDate } from "@/lib/date";
+import { completeTask, updateTask } from "@/lib/actions";
+import { fromIsoDate, today as todayIso } from "@/lib/date";
+import { daysBetween, swipeAway, toToday, type PlacePatch } from "@/lib/plan";
 import { feedbackTaskComplete } from "@/lib/feedback";
 import { useT, useLang, useMonths, useWeekdaysShort } from "@/lib/i18n/client";
 import type { Lang } from "@/lib/i18n/dict";
@@ -17,52 +18,48 @@ const REVEAL_HINT = 56; // px at which the action label appears at full opacity
 const AXIS_LOCK = 8; // px of movement that locks the gesture to one axis
 const VERTICAL_GIVE = 14; // vertical movement allowed before we cancel the swipe
 
+/** Deadline meta. There is no "overdue" wording: today's deadline is
+    called out, an upcoming one shows its day, a past one is just a
+    quiet date. */
 function dueLabel(
   due: string | null,
+  today: string,
   lang: Lang,
   weekdays: readonly string[],
   months: readonly string[],
   t: (k: string, vars?: Record<string, string | number>) => string,
-): { text: string } | null {
+): { text: string; strong: boolean } | null {
   if (!due) return null;
-  if (isToday(due)) return { text: lang === "en" ? "today" : "сегодня" };
-  if (isPast(due)) {
-    /* Neutral, guilt-free overdue meta: «с 12 авг» / "since Aug 12".
-       Russian month names in the dict are full genitive — clip to the
-       conventional 3-letter shorthand; English is already short. */
-    const d = fromIsoDate(due);
-    const month = lang === "ru" ? months[d.getMonth()].slice(0, 3) : months[d.getMonth()];
-    const date =
-      lang === "en" ? `${month} ${d.getDate()}` : `${d.getDate()} ${month}`;
-    return { text: t("tasks.overdue_since", { date }) };
-  }
+  if (due === today) return { text: t("tasks.due_today"), strong: true };
   const d = fromIsoDate(due);
-  const now = new Date();
-  now.setHours(0, 0, 0, 0);
-  const diff = Math.round((d.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-  if (diff <= 7) {
-    return { text: weekdays[d.getDay()] };
+  const diff = daysBetween(today, due);
+  if (diff === 1) return { text: t("tasks.due_tomorrow"), strong: false };
+  if (diff > 1 && diff <= 6) {
+    return { text: t("tasks.due_by", { date: weekdays[d.getDay()] }), strong: false };
   }
-  const dd = String(d.getDate()).padStart(2, "0");
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  return {
-    text: lang === "en" ? `${dd}/${mm}` : `${dd}.${mm}`,
-  };
+  const month = lang === "ru" ? months[d.getMonth()].slice(0, 3) : months[d.getMonth()];
+  const date = lang === "en" ? `${month} ${d.getDate()}` : `${d.getDate()} ${month}`;
+  return { text: diff > 0 ? t("tasks.due_by", { date }) : date, strong: false };
 }
 
 /** Task row per «Рассвет» A2: sphere-tinted card (white mixed with the
     sphere colour carries the sphere identity — no left colour bar),
     muted sphere-bordered checkbox left, sphere chip + due label below
-    the title. Swipe-left commits "Готово", swipe-right defers to
-    tomorrow. */
+    the title. Swipe-left commits "Готово"; swipe-right moves the task
+    one step away from "now" (today → week → later, later → week), see
+    swipeAway() in lib/plan.ts. `showPick` adds a visible «+ сегодня»
+    button so the main action never depends on knowing a gesture. */
 export default function TaskItem({
   task,
   sphere,
   onEdit,
+  showPick,
 }: {
   task: Task;
   sphere: Sphere | null;
   onEdit?: (task: Task) => void;
+  /** Show the «+ сегодня» button (rows in «На неделе» / «Потом»). */
+  showPick?: boolean;
 }) {
   const t = useT();
   const lang = useLang();
@@ -71,7 +68,9 @@ export default function TaskItem({
   const [optimisticDone, setOptimisticDone] = useState(false);
   const [optimisticDeferred, setOptimisticDeferred] = useState(false);
   const [isPending, startTransition] = useTransition();
-  const due = dueLabel(task.due_date, lang, weekdaysShort, months, t);
+  const today = todayIso();
+  const due = dueLabel(task.due_date, today, lang, weekdaysShort, months, t);
+  const away = swipeAway(task, today);
   const sphereColor = sphere?.color ?? "var(--ink-40)";
 
   /* Swipe state. dx is the live offset; isDragging tells us whether to
@@ -99,6 +98,13 @@ export default function TaskItem({
     return () => window.removeEventListener("doit:undone", handleUndone);
   }, [task.id]);
 
+  /* The row may stay mounted in the same list after a move (or an undo)
+     — un-collapse whenever the server copy's place fields change. */
+  useEffect(() => {
+    setOptimisticDeferred(false);
+    setDx(0);
+  }, [task.today_date, task.active_since, task.later, task.due_date]);
+
   function handleComplete(e?: React.MouseEvent) {
     e?.stopPropagation();
     setOptimisticDone(true);
@@ -111,27 +117,45 @@ export default function TaskItem({
     snack(`${t("tasks.completed_snack")} · ${task.title}`, { taskId: task.id });
     startTransition(async () => {
       try {
-        await completeTask(task.id);
+        await completeTask(task.id, today);
       } catch {
         setOptimisticDone(false);
       }
     });
   }
 
-  function handleDefer() {
+  /** Apply a place patch optimistically, with an undo that restores the
+      exact previous place. */
+  function move(patch: PlacePatch, snackText: string) {
+    const before: PlacePatch = {
+      today_date: task.today_date,
+      active_since: task.active_since ?? undefined,
+      later: task.later,
+    };
     setOptimisticDeferred(true);
     feedbackTaskComplete();
-    /* No undo on defer — reverting the date push needs the previous
-       due_date, which we don't keep. User can edit the task to revert. */
-    snack(`${t("tasks.deferred_snack")} · ${task.title}`);
+    snack(`${snackText} · ${task.title}`, {
+      taskId: task.id,
+      undo: () => updateTask(task.id, before),
+    });
     startTransition(async () => {
       try {
-        await deferTask(task.id, 1);
+        await updateTask(task.id, patch);
       } catch {
         setOptimisticDeferred(false);
         setDx(0);
       }
     });
+  }
+
+  function handleDefer() {
+    if (!away) return;
+    move(away.patch, t(away.to === "later" ? "tasks.moved_later" : "tasks.moved_week"));
+  }
+
+  function handlePick(e: React.MouseEvent) {
+    e.stopPropagation();
+    move(toToday(today), t("tasks.moved_today"));
   }
 
   /* Skip the swipe gesture when the pointer started on a button or other
@@ -181,6 +205,11 @@ export default function TaskItem({
       }
       moved.current = true;
       // Light resistance past commit threshold so the row doesn't run away.
+      // No right-swipe on a row that can't be moved away (deadline today).
+      if (deltaX > 0 && !away) {
+        setDx(0);
+        return;
+      }
       const sign = Math.sign(deltaX);
       const absMoved = Math.abs(deltaX);
       const dampened =
@@ -202,7 +231,7 @@ export default function TaskItem({
       // Swipe left → complete. Animate the row out to the left.
       setDx(-window.innerWidth);
       handleComplete();
-    } else if (dx >= COMMIT_THRESHOLD) {
+    } else if (dx >= COMMIT_THRESHOLD && away) {
       // Swipe right → defer. Animate to the right.
       setDx(window.innerWidth);
       handleDefer();
@@ -315,7 +344,7 @@ export default function TaskItem({
                     letterSpacing: "-0.005em",
                   }}
                 >
-                  {t("tasks.swipe_defer")}
+                  {t(away?.to === "later" ? "tasks.swipe_later" : "tasks.swipe_week")}
                 </span>
               </>
             )}
@@ -405,9 +434,13 @@ export default function TaskItem({
             letterSpacing: "-0.01em",
             opacity: optimisticDone ? 0.5 : 1,
             textDecoration: optimisticDone ? "line-through" : "none",
+            /* Up to two lines — a task you can't read is a task you
+               can't do. */
+            display: "-webkit-box",
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: "vertical",
             overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
+            overflowWrap: "anywhere",
             lineHeight: 1.3,
           }}
         >
@@ -446,8 +479,8 @@ export default function TaskItem({
                 className="tnum"
                 style={{
                   fontSize: 12,
-                  fontWeight: 600,
-                  color: "var(--ink-40)",
+                  fontWeight: due.strong ? 800 : 600,
+                  color: due.strong ? "var(--terra)" : "var(--ink-40)",
                   letterSpacing: "-0.005em",
                 }}
               >
@@ -474,6 +507,34 @@ export default function TaskItem({
           </div>
         )}
       </div>
+      {showPick && (
+        <button
+          type="button"
+          onClick={handlePick}
+          disabled={isPending || collapsing}
+          className="tap"
+          aria-label={t("tasks.pick_today")}
+          style={{
+            flexShrink: 0,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 4,
+            padding: "8px 12px",
+            borderRadius: 999,
+            border: "1.5px solid rgba(196,103,63,0.35)",
+            background: "#FFFFFF",
+            color: "var(--terra)",
+            fontSize: 12.5,
+            fontWeight: 800,
+            letterSpacing: "-0.005em",
+            cursor: "pointer",
+            whiteSpace: "nowrap",
+          }}
+        >
+          <Icons.Sun size={14} stroke="currentColor" strokeWidth={2.2} />
+          {t("tasks.pick_today")}
+        </button>
+      )}
       </div>
     </div>
   );

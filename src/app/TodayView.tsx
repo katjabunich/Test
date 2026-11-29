@@ -1,24 +1,24 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
 import type { Habit, HabitLog, Sphere, Task } from "@/lib/data";
-import HabitRing from "@/components/HabitRing";
+import DailyRow from "@/components/DailyRow";
+import HabitEditModal from "@/components/HabitEditModal";
 import TaskItem from "@/components/TaskItem";
 import TaskEditModal from "@/components/TaskEditModal";
 import { Icons } from "@/components/Icons";
-import { snack } from "@/components/Snackbar";
-import { Card, PillButton, ScreenHeader } from "@/components/ui";
-import {
-  rescheduleAllOverdueToToday,
-  spreadOverdueAcrossWeek,
-  archiveAllOverdue,
-  updateTask,
-} from "@/lib/actions";
-import { isPast, isToday, today, fromIsoDate, addDays } from "@/lib/date";
+import { Card, SectionLabel, ScreenHeader } from "@/components/ui";
+import { today, fromIsoDate } from "@/lib/date";
 import { computeStreak, groupLogsByHabit, isScheduledOn } from "@/lib/habits";
+import { agesOutOn, placeOf, sortWeek } from "@/lib/plan";
 import { updateDisplayName } from "@/lib/profile";
 import { useT, useLang, useMonths } from "@/lib/i18n/client";
+
+/** How many «На неделе» rows Today shows before «ещё N». */
+const WEEK_PREVIEW = 5;
+const SEEN_KEY = "doit:later-notice";
 
 function pickGreeting(t: (k: string) => string): string {
   const h = new Date().getHours();
@@ -28,20 +28,17 @@ function pickGreeting(t: (k: string) => string): string {
   return t("today.evening");
 }
 
-/* ReturnCard removed by Katja's request — bulk overdue actions now live
-   as a compact pill row inside the expanded «Ждут своего часа» section. */
-
 export default function TodayView({
-  todayTasks,
-  upcomingTasks,
+  tasks,
   spheres,
   habits,
   logs,
   doneToday,
   initialName,
 }: {
-  todayTasks: Task[];
-  upcomingTasks: Task[];
+  /** Every open task; this screen decides what belongs to today using
+      the phone's clock (see lib/plan.ts). */
+  tasks: Task[];
   spheres: Sphere[];
   habits: Habit[];
   logs: HabitLog[];
@@ -56,28 +53,14 @@ export default function TodayView({
   const months = useMonths();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Task | null>(null);
+  const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
   const [name, setName] = useState<string | null>(initialName);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const nameInputRef = useRef<HTMLInputElement>(null);
-
-  /* "Waiting for later" section (overdue lives here, calm, collapsed). */
-  const [waitingOpen, setWaitingOpen] = useState(false);
-  const [movedIds, setMovedIds] = useState<ReadonlySet<string>>(new Set());
-  const [isMovePending, startMoveTransition] = useTransition();
-  const [isBulkPending, startBulkTransition] = useTransition();
-
-  /* Bulk overdue actions (ex-ReturnCard) — a compact pill row inside the
-     expanded waiting section. */
-  function bulkAct(fn: () => Promise<void>) {
-    startBulkTransition(async () => {
-      try {
-        await fn();
-        snack("✓");
-        setWaitingOpen(false);
-      } catch { /* server revalidate will reconcile */ }
-    });
-  }
+  const [weekOpen, setWeekOpen] = useState(false);
+  /** Ids of tasks that aged out to «Потом» since the last visit. */
+  const [movedIds, setMovedIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (editingName) nameInputRef.current?.focus();
@@ -130,62 +113,72 @@ export default function TodayView({
     return s;
   }, [logs, todayIso]);
 
-  /* Split: the main list is strictly "today" (due today / do_today);
-     overdue tasks move to the calm waiting section below. A task the
-     user just bumped via «На сегодня» renders optimistically in the
-     main list with today's date until the server round-trip lands. */
-  const { mainTasks, waitingTasks } = useMemo(() => {
-    const main: Task[] = [];
-    const waiting: Task[] = [];
-    for (const task of todayTasks) {
-      const overdue = !!(task.due_date && isPast(task.due_date));
-      if (!overdue) {
-        main.push(task);
-      } else if (movedIds.has(task.id)) {
-        main.push({ ...task, due_date: todayIso });
+  /* Today = picked for today + deadlines that fall today. Nothing from
+     yesterday rolls in here, so the screen starts clean every morning. */
+  const { todayTasks, weekTasks, laterCount } = useMemo(() => {
+    const now: Task[] = [];
+    const week: Task[] = [];
+    let later = 0;
+    for (const task of tasks) {
+      const place = placeOf(task, todayIso);
+      if (place === "today") now.push(task);
+      else if (place === "week") week.push(task);
+      else later++;
+    }
+    const rank = (task: Task) => (task.due_date === todayIso ? 0 : 1);
+    now.sort((a, b) => rank(a) - rank(b));
+    return { todayTasks: now, weekTasks: sortWeek(week, todayIso), laterCount: later };
+  }, [tasks, todayIso]);
+
+  /* «N задач уехали в Потом» — tasks leave the week pool by themselves
+     after two weeks, but never silently: the first visit after it
+     happens says so, once, until dismissed. Remembered per device. */
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(SEEN_KEY);
+      const seen = raw ? (JSON.parse(raw) as { day: string; ids: string[] }) : null;
+      const stillLater = (id: string) => {
+        const task = tasks.find((x) => x.id === id);
+        return !!task && placeOf(task, todayIso) === "later";
+      };
+      let ids: string[];
+      if (seen && seen.day === todayIso) {
+        ids = seen.ids.filter(stillLater);
       } else {
-        waiting.push(task);
+        const since = seen?.day ?? todayIso;
+        ids = tasks
+          .filter((task) => {
+            if (task.later || placeOf(task, todayIso) !== "later") return false;
+            const on = agesOutOn(task);
+            return on > since && on <= todayIso;
+          })
+          .map((task) => task.id);
       }
+      window.localStorage.setItem(SEEN_KEY, JSON.stringify({ day: todayIso, ids }));
+      setMovedIds(ids);
+    } catch {
+      /* private mode / blocked storage — the notice is a nicety */
     }
-    // Due-today first, then dateless do_today; stable within ranks.
-    const rank = (task: Task) => (task.due_date && isToday(task.due_date) ? 0 : 1);
-    main.sort((a, b) => rank(a) - rank(b));
-    waiting.sort((a, b) => (a.due_date ?? "").localeCompare(b.due_date ?? ""));
-    return { mainTasks: main, waitingTasks: waiting };
-  }, [todayTasks, movedIds, todayIso]);
+  }, [tasks, todayIso]);
 
-  const overdueCount = waitingTasks.length;
-  const totalToday = mainTasks.length + doneToday;
-
-  function moveToToday(id: string) {
-    setMovedIds((prev) => {
-      const next = new Set(prev);
-      next.add(id);
-      return next;
-    });
-    snack(t("today.moved_snack"));
-    startMoveTransition(async () => {
-      try {
-        await updateTask(id, { due_date: todayIso });
-      } catch {
-        setMovedIds((prev) => {
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
-      }
-    });
+  function dismissMoved() {
+    setMovedIds([]);
+    try {
+      window.localStorage.setItem(SEEN_KEY, JSON.stringify({ day: todayIso, ids: [] }));
+    } catch { /* see above */ }
   }
 
-  function weekDoneFor(habitId: string): number {
-    const logged = logsByHabit.get(habitId);
-    if (!logged) return 0;
-    let n = 0;
-    for (let i = 0; i < 7; i++) {
-      if (logged.has(addDays(todayIso, -i))) n++;
-    }
-    return n;
-  }
+  const totalToday = todayTasks.length + doneToday;
+  const weekShown = weekOpen ? weekTasks : weekTasks.slice(0, WEEK_PREVIEW);
+  const weekHidden = weekTasks.length - weekShown.length;
+  const nothingToday = todayTasks.length === 0 && habitsToday.length === 0;
+
+  const sphereOf = (task: Task) =>
+    task.sphere_id ? sphereById.get(task.sphere_id) ?? null : null;
+  const openTask = (task: Task) => {
+    setEditing(task);
+    setModalOpen(true);
+  };
 
   return (
     <>
@@ -385,33 +378,6 @@ export default function TodayView({
           !
         </ScreenHeader>
 
-        {/* Habit rings — left-aligned, fixed gap so adding a 2nd habit
-           stays next to the first instead of jumping to the far edge. */}
-        {habitsToday.length > 0 && (
-          <div
-            style={{
-              padding: "0 20px 22px",
-              display: "flex",
-              justifyContent: "flex-start",
-              alignItems: "flex-start",
-              gap: 14,
-              overflowX: "auto",
-              scrollbarWidth: "none",
-            }}
-          >
-            {habitsToday.map((h) => (
-              <HabitRing
-                key={h.id}
-                habit={h}
-                doneToday={doneTodaySet.has(h.id)}
-                weekDone={weekDoneFor(h.id)}
-                streak={computeStreak(h, logsByHabit.get(h.id) ?? new Set())}
-                size={56}
-              />
-            ))}
-          </div>
-        )}
-
         {/* Progress bar — done/total includes tasks already completed today */}
         {totalToday > 0 && (
           <div style={{ padding: "0 20px 6px" }}>
@@ -451,173 +417,142 @@ export default function TodayView({
           </div>
         )}
 
-        {/* Flat task list — today only, all tasks equal */}
-        <div style={{ padding: "0 20px", display: "flex", flexDirection: "column", gap: 10 }}>
-          {mainTasks.length === 0 && (
+        {/* Said once, never silently: tasks that aged out of the week. */}
+        {movedIds.length > 0 && (
+          <div style={{ padding: "8px 20px 4px" }}>
             <Card
               style={{
-                padding: "28px 22px",
+                padding: "12px 12px 12px 16px",
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+              }}
+            >
+              <Link
+                href="/tasks?tab=later"
+                onClick={dismissMoved}
+                style={{
+                  flex: 1,
+                  fontSize: 14,
+                  fontWeight: 700,
+                  color: "var(--ink-strong)",
+                  textDecoration: "none",
+                  lineHeight: 1.35,
+                }}
+              >
+                <span className="tnum">
+                  {t(pluralKey("today.moved_later", movedIds.length), { n: movedIds.length })}
+                </span>{" "}
+                <span style={{ color: "var(--terra)" }}>{t("today.moved_later_see")}</span>
+              </Link>
+              <button
+                type="button"
+                onClick={dismissMoved}
+                aria-label={t("common.done")}
+                className="tap"
+                style={{
+                  border: "none",
+                  background: "transparent",
+                  color: "var(--ink-40)",
+                  fontSize: 20,
+                  lineHeight: 1,
+                  padding: "4px 8px",
+                  cursor: "pointer",
+                }}
+              >
+                ×
+              </button>
+            </Card>
+          </div>
+        )}
+
+        {/* Today — only what was picked for today, today's deadlines and
+           the daily rows. */}
+        <div style={{ padding: "8px 20px 0", display: "flex", flexDirection: "column", gap: 10 }}>
+          {nothingToday && (
+            <Card
+              style={{
+                padding: "26px 22px",
                 textAlign: "center",
                 color: "var(--ink-60)",
                 fontSize: 14.5,
+                fontWeight: 600,
                 lineHeight: 1.5,
               }}
             >
-              {upcomingTasks.length > 0 ? (
-                <>
-                  {t("today.empty_done_pre")}
-                  <span className="tnum mark-butter">{upcomingTasks.length}</span>
-                  {t("today.empty_done_post")}
-                </>
-              ) : (
-                t("today.empty_fresh")
-              )}
+              {weekTasks.length > 0
+                ? t("today.empty_pick")
+                : doneToday > 0
+                ? t("today.empty_all_done")
+                : t("today.empty_fresh")}
             </Card>
           )}
 
-          {mainTasks.map((task) => (
-            <TaskItem
-              key={task.id}
-              task={task}
-              sphere={
-                task.sphere_id ? sphereById.get(task.sphere_id) ?? null : null
-              }
-              onEdit={(t) => {
-                setEditing(t);
-                setModalOpen(true);
-              }}
+          {todayTasks.map((task) => (
+            <TaskItem key={task.id} task={task} sphere={sphereOf(task)} onEdit={openTask} />
+          ))}
+
+          {habitsToday.map((h) => (
+            <DailyRow
+              key={h.id}
+              habit={h}
+              done={doneTodaySet.has(h.id)}
+              streak={computeStreak(h, logsByHabit.get(h.id) ?? new Set())}
+              onEdit={setEditingHabit}
             />
           ))}
         </div>
 
-        {/* «Ждут своего часа» — calm collapsed home for overdue tasks */}
-        {waitingTasks.length > 0 && (
-          <div style={{ padding: "20px 20px 0" }}>
-            <button
-              type="button"
-              className="tap"
-              onClick={() => setWaitingOpen((v) => !v)}
-              aria-expanded={waitingOpen}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-                background: "transparent",
-                border: "none",
-                padding: "4px 2px",
-                cursor: "pointer",
-                fontSize: 15,
-                fontWeight: 700,
-                color: "var(--ink-40)",
-                letterSpacing: "-0.01em",
-              }}
-            >
-              {t("today.waiting_title")}
-              {" · "}
-              <span className="tnum">{waitingTasks.length}</span>
+        {/* «На неделе» — the pool. Each row has a visible «+ сегодня». */}
+        {weekTasks.length > 0 && (
+          <div style={{ padding: "26px 20px 0" }}>
+            <div style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "0 4px 10px" }}>
+              <SectionLabel>{t("today.h_week_short")}</SectionLabel>
               <span
-                aria-hidden
+                className="tnum"
                 style={{
-                  display: "inline-flex",
-                  transform: waitingOpen ? "rotate(180deg)" : "rotate(0deg)",
-                  transition: "transform 240ms var(--ease-out)",
+                  fontFamily: "var(--font-display)",
+                  fontSize: 13,
+                  fontWeight: 800,
+                  color: "var(--ink-40)",
+                  opacity: 0.7,
                 }}
               >
-                <Icons.ChevronDown size={16} stroke="currentColor" strokeWidth={2.2} />
+                {weekTasks.length}
               </span>
-            </button>
-
-            {/* Smooth expand/collapse: the 0fr→1fr grid row transitions
-               height without measuring content; visibility snaps at the
-               transition edge and keeps collapsed pills out of tab order. */}
-            <div
-              style={{
-                display: "grid",
-                gridTemplateRows: waitingOpen ? "1fr" : "0fr",
-                opacity: waitingOpen ? 1 : 0,
-                visibility: waitingOpen ? "visible" : "hidden",
-                transition:
-                  "grid-template-rows 300ms var(--ease-out), opacity 260ms var(--ease-out), visibility 300ms",
-              }}
-              aria-hidden={!waitingOpen}
-            >
-              <div style={{ overflow: "hidden", minHeight: 0 }}>
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 14,
-                    marginTop: 12,
-                  }}
-                >
-                {waitingTasks.map((task) => (
-                  <div
-                    key={task.id}
-                    style={{ display: "flex", flexDirection: "column", gap: 8 }}
-                  >
-                    <TaskItem
-                      task={task}
-                      sphere={
-                        task.sphere_id
-                          ? sphereById.get(task.sphere_id) ?? null
-                          : null
-                      }
-                      onEdit={(t) => {
-                        setEditing(t);
-                        setModalOpen(true);
-                      }}
-                    />
-                    <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                      <PillButton
-                        onClick={() => moveToToday(task.id)}
-                        disabled={isMovePending}
-                        variant="filled"
-                        color="var(--terra)"
-                        style={{ padding: "8px 16px", fontSize: 13, color: "#FBF3EA" }}
-                      >
-                        {t("today.move_to_today")}
-                      </PillButton>
-                    </div>
-                  </div>
-                ))}
-
-                {/* Bulk actions for the whole backlog (ex-ReturnCard) */}
-                <div
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: 8,
-                    paddingTop: 2,
-                  }}
-                >
-                  <PillButton
-                    onClick={() => bulkAct(rescheduleAllOverdueToToday)}
-                    disabled={isBulkPending}
-                    className="press-tint"
-                    style={{ padding: "9px 14px", fontSize: 13 }}
-                  >
-                    {t("today.return_today")}
-                  </PillButton>
-                  <PillButton
-                    onClick={() => bulkAct(spreadOverdueAcrossWeek)}
-                    disabled={isBulkPending}
-                    className="press-tint"
-                    style={{ padding: "9px 14px", fontSize: 13 }}
-                  >
-                    {t("today.return_week")}
-                  </PillButton>
-                  <PillButton
-                    onClick={() => bulkAct(archiveAllOverdue)}
-                    disabled={isBulkPending}
-                    className="press-tint"
-                    style={{ padding: "9px 14px", fontSize: 13 }}
-                  >
-                    {t("today.return_clean")}
-                  </PillButton>
-                </div>
-                </div>
-              </div>
             </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {weekShown.map((task) => (
+                <TaskItem
+                  key={task.id}
+                  task={task}
+                  sphere={sphereOf(task)}
+                  onEdit={openTask}
+                  showPick
+                />
+              ))}
+            </div>
+            {weekHidden > 0 && (
+              <button
+                type="button"
+                className="tap"
+                onClick={() => setWeekOpen(true)}
+                style={quietRowStyle}
+              >
+                <span className="tnum">{t("today.week_more", { n: weekHidden })}</span>
+                <Icons.ChevronDown size={16} stroke="currentColor" strokeWidth={2.2} />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* «Потом» — always one visible line, so nothing is ever "gone". */}
+        {laterCount > 0 && (
+          <div style={{ padding: "14px 20px 0" }}>
+            <Link href="/tasks?tab=later" className="tap" style={{ ...quietRowStyle, marginTop: 0, textDecoration: "none" }}>
+              <span className="tnum">{t("today.later_line", { n: laterCount })}</span>
+              <Icons.Chevron size={16} stroke="currentColor" strokeWidth={2.2} />
+            </Link>
           </div>
         )}
       </div>
@@ -627,7 +562,39 @@ export default function TodayView({
         onClose={() => setModalOpen(false)}
         task={editing}
         spheres={spheres}
+        defaultPlace="today"
+      />
+      <HabitEditModal
+        open={!!editingHabit}
+        onClose={() => setEditingHabit(null)}
+        habit={editingHabit}
       />
     </>
   );
+}
+
+const quietRowStyle: React.CSSProperties = {
+  width: "100%",
+  marginTop: 8,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  padding: "13px 16px",
+  borderRadius: "var(--radius-lg)",
+  border: "1.5px dashed var(--ink-10)",
+  background: "transparent",
+  color: "var(--ink-60)",
+  fontSize: 14,
+  fontWeight: 700,
+  letterSpacing: "-0.005em",
+  cursor: "pointer",
+};
+
+/** Russian plural form suffix: _one (1, 21…), _few (2–4, 22–24…), _many. */
+export function pluralKey(base: string, n: number): string {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return `${base}_one`;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return `${base}_few`;
+  return `${base}_many`;
 }

@@ -16,6 +16,9 @@ type SnackEventDetail = {
   text: string;
   /** When set, an "Отменить" button appears and calls uncompleteTask. */
   taskId?: string;
+  /** Custom undo (e.g. reverting a move). With it, "Отменить" runs this
+      instead of uncompleteTask; taskId still names the row to revive. */
+  undo?: () => Promise<void>;
 };
 
 type Snack = {
@@ -24,6 +27,7 @@ type Snack = {
   key: number;
   text: string;
   taskId?: string;
+  undo?: () => Promise<void>;
 };
 
 const SHOW_MS = 5000;
@@ -40,7 +44,7 @@ export default function Snackbar() {
       const detail = (e as CustomEvent<SnackEventDetail>).detail;
       if (!detail?.text) return;
       counter += 1;
-      setSnack({ key: counter, text: detail.text, taskId: detail.taskId });
+      setSnack({ key: counter, text: detail.text, taskId: detail.taskId, undo: detail.undo });
     }
     window.addEventListener("doit:snack", handle);
     return () => window.removeEventListener("doit:snack", handle);
@@ -54,10 +58,12 @@ export default function Snackbar() {
 
   function handleUndo() {
     const id = snack?.taskId;
+    const custom = snack?.undo;
     if (!id) return;
     startUndo(async () => {
       try {
-        await uncompleteTask(id);
+        if (custom) await custom();
+        else await uncompleteTask(id);
         /* Tell the (possibly still-mounted) TaskItem to un-collapse: its
            optimisticDone state survives router.refresh because the task
            never left the server list, so without this the row stays
@@ -145,11 +151,14 @@ export default function Snackbar() {
 
 /** Convenience helper for call sites — keeps the event-name + payload
     shape in one place. Pass `taskId` to enable the Undo button. */
-export function snack(text: string, opts?: { taskId?: string }) {
+export function snack(
+  text: string,
+  opts?: { taskId?: string; undo?: () => Promise<void> },
+) {
   if (typeof window === "undefined") return;
   window.dispatchEvent(
     new CustomEvent<SnackEventDetail>("doit:snack", {
-      detail: { text, taskId: opts?.taskId },
+      detail: { text, taskId: opts?.taskId, undo: opts?.undo },
     }),
   );
 }

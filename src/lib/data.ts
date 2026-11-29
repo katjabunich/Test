@@ -17,8 +17,17 @@ export type Task = {
   user_id: string;
   title: string;
   sphere_id: string | null;
-  due_date: string | null;        // ISO date (YYYY-MM-DD)
+  /** A real deadline (YYYY-MM-DD), set via «есть срок». Null otherwise. */
+  due_date: string | null;
+  /** Legacy flag from the pre-places model — no longer read by the UI. */
   do_today: boolean;
+  /** The single day this task was picked for. Counts only while it
+      equals today; see lib/plan.ts. */
+  today_date: string | null;
+  /** Day the «На неделе» clock started (YYYY-MM-DD). */
+  active_since: string | null;
+  /** Sent to «Потом» by hand. */
+  later: boolean;
   note: string | null;
   recurrence: Recurrence;
   recurrence_anchor: string | null;

@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import type { Recurrence, Sphere, Task } from "@/lib/data";
-import { createTask, deleteTask, updateTask } from "@/lib/actions";
+import { createHabit, createTask, deleteTask, updateTask } from "@/lib/actions";
 import { Icons, SphereIcon } from "@/components/Icons";
 import DatePicker from "@/components/DatePicker";
 import { fromIsoDate, today as todayIso } from "@/lib/date";
 import { feedbackModalOpen } from "@/lib/feedback";
 import { useT, useLang } from "@/lib/i18n/client";
 import { warmTint } from "@/lib/palette";
+import { defaultDeadlineReminder, moveTo, placeOf, type Place } from "@/lib/plan";
 
 const RECURRENCE_KEYS: Record<NonNullable<Recurrence>, string> = {
   daily: "task.repeat_daily",
@@ -23,12 +24,12 @@ type Props = {
   task?: Task | null;
   spheres: Sphere[];
   defaultSphereId?: string | null;
-  /** Pre-populate the due-date field when creating a new task.
-      Used when the user already pinned a day via the /tasks week-strip
-      filter — the new-task modal should inherit that date instead of
-      asking the user to re-pick it. */
-  defaultDueDate?: string | null;
+  /** Where a NEW task lands unless the user changes it — the screen
+      (or tab) the sheet was opened from. */
+  defaultPlace?: Place;
 };
+
+const PLACES: Place[] = ["today", "week", "later"];
 
 export default function TaskEditModal({
   open,
@@ -36,7 +37,7 @@ export default function TaskEditModal({
   task,
   spheres,
   defaultSphereId,
-  defaultDueDate,
+  defaultPlace = "week",
 }: Props) {
   const t = useT();
   const lang = useLang();
@@ -46,7 +47,9 @@ export default function TaskEditModal({
   const [title, setTitle] = useState("");
   const [sphereId, setSphereId] = useState<string | null>(null);
   const [dueDate, setDueDate] = useState<string>("");
-  const [doToday, setDoToday] = useState(false);
+  const [place, setPlace] = useState<Place>("week");
+  const [initialPlace, setInitialPlace] = useState<Place>("week");
+  const [moreOpen, setMoreOpen] = useState(false);
   const [note, setNote] = useState("");
   const [recurrence, setRecurrence] = useState<Recurrence>(null);
   const [recurrenceOpen, setRecurrenceOpen] = useState(false);
@@ -63,7 +66,10 @@ export default function TaskEditModal({
       setTitle(task.title);
       setSphereId(task.sphere_id);
       setDueDate(task.due_date ?? "");
-      setDoToday(task.do_today);
+      const p = placeOf(task, todayIso());
+      setPlace(p);
+      setInitialPlace(p);
+      setMoreOpen(true);
       setNote(task.note ?? "");
       setRecurrence(task.recurrence);
       setNoteOpen(!!task.note);
@@ -71,8 +77,10 @@ export default function TaskEditModal({
     } else {
       setTitle("");
       setSphereId(defaultSphereId ?? null);
-      setDueDate(defaultDueDate ?? "");
-      setDoToday(false);
+      setDueDate("");
+      setPlace(defaultPlace);
+      setInitialPlace(defaultPlace);
+      setMoreOpen(false);
       setNote("");
       setRecurrence(null);
       setNoteOpen(false);
@@ -81,9 +89,13 @@ export default function TaskEditModal({
     setRecurrenceOpen(false);
     setSaveError(null);
     setTimeout(() => inputRef.current?.focus(), 50);
-  }, [open, task, defaultSphereId, defaultDueDate]);
+  }, [open, task, defaultSphereId, defaultPlace]);
 
   if (!open) return null;
+
+  /* «Каждый день» is not a task with a date that can fall behind — it
+     is a row that resets every midnight. Stored as a daily habit. */
+  const isDaily = !isEdit && recurrence === "daily";
 
   function submit() {
     const trimmed = title.trim();
@@ -91,17 +103,36 @@ export default function TaskEditModal({
     setSaveError(null);
     startTransition(async () => {
       try {
+        if (isDaily) {
+          await createHabit({ name: trimmed, schedule_type: "daily" });
+          onClose();
+          return;
+        }
+        const today = todayIso();
+        const due = dueDate || null;
+        /* A deadline brings its own reminder (the evening before) unless
+           the user set one — the push carries the urgency, not the UI. */
+        let remindIso = remindAtLocal ? localInputToIso(remindAtLocal) : null;
+        const dueChanged = due !== (task?.due_date ?? null);
+        if (due && !remindIso && dueChanged) {
+          remindIso = defaultDeadlineReminder(due, new Date())?.toISOString() ?? null;
+        }
         const payload = {
           title: trimmed,
           sphere_id: sphereId,
-          due_date: dueDate || null,
-          do_today: doToday,
+          due_date: due,
           note: note.trim() || null,
           recurrence,
-          remind_at: remindAtLocal ? localInputToIso(remindAtLocal) : null,
+          remind_at: remindIso,
         };
-        if (isEdit && task) await updateTask(task.id, payload);
-        else await createTask(payload);
+        if (isEdit && task) {
+          await updateTask(task.id, {
+            ...payload,
+            ...(place !== initialPlace ? moveTo(place, today) : {}),
+          });
+        } else {
+          await createTask({ ...payload, active_since: today, ...moveTo(place, today) });
+        }
         onClose();
       } catch (e) {
         // Surface failures in-modal so the user knows the tap registered.
@@ -245,211 +276,306 @@ export default function TaskEditModal({
           />
         </div>
 
-        {/* Сфера */}
-        <div
-          style={{
-            fontSize: 12.5,
-            fontWeight: 700,
-            color: "var(--ink-40)",
-            marginBottom: 10,
-            letterSpacing: "0.05em",
-            textTransform: "uppercase",
-          }}
-        >
-          {t("task.sphere_label")}
-        </div>
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 6,
-            marginBottom: 18,
-          }}
-        >
-          <SphereChipButton
-            active={sphereId === null}
-            label={t("task.sphere_none")}
-            onClick={() => setSphereId(null)}
-          />
-          {spheres.map((s) => (
-            <SphereChipButton
-              key={s.id}
-              active={sphereId === s.id}
-              label={s.name}
-              color={s.color}
-              emoji={s.emoji}
-              onClick={() => setSphereId(s.id)}
-            />
-          ))}
-        </div>
-
-        {/* Rows */}
-        <Row
-          Icon={Icons.Calendar}
-          label={t("task.date_label")}
-          onClick={() => setDatePickerOpen(true)}
-        >
-          <span
-            className="tnum"
+        {isDaily ? (
+          <div
             style={{
-              fontSize: 13,
+              fontSize: 13.5,
               fontWeight: 600,
-              color: !dueDate
-                ? "var(--ink-40)"
-                : dueDate === todayIso()
-                ? "var(--terra)"
-                : "var(--ink-80)",
-              letterSpacing: "-0.005em",
+              color: "var(--ink-60)",
+              lineHeight: 1.45,
+              marginBottom: 6,
             }}
           >
-            {dueDate ? dateLabel : t("task.date_none")}
-          </span>
-          {dueDate && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setDueDate("");
-              }}
-              aria-label={t("task.date_none")}
-              className="tap"
+            {t("task.daily_hint")}
+          </div>
+        ) : (
+          <>
+            {/* Где — the one decision: today, this week's pool, or later */}
+            <div
+              role="radiogroup"
+              aria-label={t("task.place_label")}
               style={{
-                background: "transparent",
-                border: "none",
-                cursor: "pointer",
-                color: "var(--ink-40)",
-                fontSize: 16,
-                lineHeight: 1,
-                padding: "0 0 0 4px",
+                display: "flex",
+                background: "var(--ink-05)",
+                borderRadius: 999,
+                padding: 4,
+                gap: 4,
+                marginBottom: 8,
               }}
             >
-              ×
-            </button>
-          )}
-        </Row>
+              {PLACES.map((p) => {
+                const on = place === p;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    onClick={() => setPlace(p)}
+                    className="tap"
+                    style={{
+                      flex: 1,
+                      padding: "11px 0",
+                      borderRadius: 999,
+                      border: "none",
+                      background: on ? "#FFFFFF" : "transparent",
+                      boxShadow: on ? "0 1px 4px rgba(105,74,50,0.14)" : "none",
+                      color: on ? "var(--ink-strong)" : "var(--ink-60)",
+                      fontSize: 14,
+                      fontWeight: on ? 800 : 700,
+                      letterSpacing: "-0.01em",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {t(`task.place_${p}`)}
+                  </button>
+                );
+              })}
+            </div>
 
-        <Row Icon={Icons.Sun} label={t("task.do_today")}>
-          <Toggle on={doToday} onChange={setDoToday} />
-        </Row>
+          <Row
+            Icon={Icons.Calendar}
+            label={t("task.date_label")}
+            onClick={() => setDatePickerOpen(true)}
+          >
+            <span
+              className="tnum"
+              style={{
+                fontSize: 13,
+                fontWeight: 600,
+                color: !dueDate
+                  ? "var(--ink-40)"
+                  : dueDate === todayIso()
+                  ? "var(--terra)"
+                  : "var(--ink-80)",
+                letterSpacing: "-0.005em",
+              }}
+            >
+              {dueDate ? dateLabel : t("task.date_none")}
+            </span>
+            {dueDate && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDueDate("");
+                }}
+                aria-label={t("task.date_none")}
+                className="tap"
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  cursor: "pointer",
+                  color: "var(--ink-40)",
+                  fontSize: 16,
+                  lineHeight: 1,
+                  padding: "0 0 0 4px",
+                }}
+              >
+                ×
+              </button>
+            )}
+          </Row>
+          </>
+        )}
 
-        <Row
-          Icon={Icons.Repeat}
-          label={t("task.repeat_label")}
-          onClick={() => setRecurrenceOpen((v) => !v)}
+        {/* Everything optional lives behind one quiet toggle so adding a
+           task is: type, (maybe) pick a place, done. */}
+        <button
+          type="button"
+          onClick={() => setMoreOpen((v) => !v)}
+          aria-expanded={moreOpen}
+          className="tap"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            background: "transparent",
+            border: "none",
+            padding: "12px 0 8px",
+            cursor: "pointer",
+            fontSize: 13.5,
+            fontWeight: 700,
+            color: "var(--ink-60)",
+            letterSpacing: "-0.005em",
+          }}
         >
+          {t("task.more")}
           <span
+            aria-hidden
             style={{
-              fontSize: 12,
-              fontWeight: 600,
-              color: recurrence ? "var(--ink-80)" : "var(--ink-40)",
-              letterSpacing: "-0.005em",
+              display: "inline-flex",
+              transform: moreOpen ? "rotate(180deg)" : "none",
+              transition: "transform 200ms var(--ease-out)",
             }}
           >
-            {recurrence ? t(RECURRENCE_KEYS[recurrence]) : t("task.repeat_none")}
+            <Icons.ChevronDown size={15} stroke="currentColor" strokeWidth={2.2} />
           </span>
-        </Row>
-        {recurrenceOpen && (
+        </button>
+
+        {moreOpen && (
+          <>
+          {/* Сфера */}
+          <div
+            style={{
+              fontSize: 12.5,
+              fontWeight: 700,
+              color: "var(--ink-40)",
+              marginBottom: 10,
+              letterSpacing: "0.05em",
+              textTransform: "uppercase",
+            }}
+          >
+            {t("task.sphere_label")}
+          </div>
           <div
             style={{
               display: "flex",
               flexWrap: "wrap",
               gap: 6,
-              padding: "4px 0 12px",
+              marginBottom: 18,
             }}
           >
-            {([null, "daily", "weekly", "biweekly", "monthly"] as Recurrence[]).map(
-              (r) => (
-                <SphereChipButton
-                  key={r ?? "none"}
-                  active={recurrence === r}
-                  label={r ? t(RECURRENCE_KEYS[r]) : t("task.repeat_none")}
-                  onClick={() => {
-                    setRecurrence(r);
-                    setRecurrenceOpen(false);
-                  }}
-                />
-              ),
-            )}
+            <SphereChipButton
+              active={sphereId === null}
+              label={t("task.sphere_none")}
+              onClick={() => setSphereId(null)}
+            />
+            {spheres.map((s) => (
+              <SphereChipButton
+                key={s.id}
+                active={sphereId === s.id}
+                label={s.name}
+                color={s.color}
+                emoji={s.emoji}
+                onClick={() => setSphereId(s.id)}
+              />
+            ))}
           </div>
-        )}
 
-        <Row Icon={Icons.Bell} label={t("task.remind_label")}>
-          <input
-            type="datetime-local"
-            value={remindAtLocal}
-            onChange={(e) => setRemindAtLocal(e.target.value)}
-            className="tnum"
-            style={{
-              fontFamily: "inherit",
-              fontSize: 13,
-              fontWeight: 600,
-              color: remindAtLocal ? "var(--ink-80)" : "var(--ink-40)",
-              background: "transparent",
-              border: "none",
-              outline: "none",
-              textAlign: "right",
-              padding: 0,
-              letterSpacing: "-0.005em",
-            }}
-          />
-          {remindAtLocal && (
-            <button
-              type="button"
-              onClick={() => setRemindAtLocal("")}
-              aria-label={t("task.remind_clear")}
-              className="tap"
+          <Row
+            Icon={Icons.Repeat}
+            label={t("task.repeat_label")}
+            onClick={() => setRecurrenceOpen((v) => !v)}
+          >
+            <span
               style={{
-                background: "transparent",
-                border: "none",
-                cursor: "pointer",
-                color: "var(--ink-40)",
-                fontSize: 16,
-                lineHeight: 1,
-                padding: "0 0 0 4px",
+                fontSize: 12,
+                fontWeight: 600,
+                color: recurrence ? "var(--ink-80)" : "var(--ink-40)",
+                letterSpacing: "-0.005em",
               }}
             >
-              ×
-            </button>
+              {recurrence ? t(RECURRENCE_KEYS[recurrence]) : t("task.repeat_none")}
+            </span>
+          </Row>
+          {recurrenceOpen && (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 6,
+                padding: "4px 0 12px",
+              }}
+            >
+              {(isEdit && task?.recurrence !== "daily"
+                ? ([null, "weekly", "biweekly", "monthly"] as Recurrence[])
+                : ([null, "daily", "weekly", "biweekly", "monthly"] as Recurrence[])
+              ).map(
+                (r) => (
+                  <SphereChipButton
+                    key={r ?? "none"}
+                    active={recurrence === r}
+                    label={r ? t(RECURRENCE_KEYS[r]) : t("task.repeat_none")}
+                    onClick={() => {
+                      setRecurrence(r);
+                      setRecurrenceOpen(false);
+                    }}
+                  />
+                ),
+              )}
+            </div>
           )}
-        </Row>
 
-        <Row
-          Icon={Icons.Note}
-          label={t("task.note_label")}
-          onClick={() => setNoteOpen((v) => !v)}
-          last={!noteOpen}
-        >
-          <span
-            style={{
-              fontSize: 12,
-              fontWeight: 600,
-              color: note ? "var(--ink-80)" : "var(--ink-40)",
-              letterSpacing: "-0.005em",
-            }}
+          <Row Icon={Icons.Bell} label={t("task.remind_label")}>
+            <input
+              type="datetime-local"
+              value={remindAtLocal}
+              onChange={(e) => setRemindAtLocal(e.target.value)}
+              className="tnum"
+              style={{
+                fontFamily: "inherit",
+                fontSize: 13,
+                fontWeight: 600,
+                color: remindAtLocal ? "var(--ink-80)" : "var(--ink-40)",
+                background: "transparent",
+                border: "none",
+                outline: "none",
+                textAlign: "right",
+                padding: 0,
+                letterSpacing: "-0.005em",
+              }}
+            />
+            {remindAtLocal && (
+              <button
+                type="button"
+                onClick={() => setRemindAtLocal("")}
+                aria-label={t("task.remind_clear")}
+                className="tap"
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  cursor: "pointer",
+                  color: "var(--ink-40)",
+                  fontSize: 16,
+                  lineHeight: 1,
+                  padding: "0 0 0 4px",
+                }}
+              >
+                ×
+              </button>
+            )}
+          </Row>
+
+          <Row
+            Icon={Icons.Note}
+            label={t("task.note_label")}
+            onClick={() => setNoteOpen((v) => !v)}
+            last={!noteOpen}
           >
-            {note ? `${note.slice(0, 14)}${note.length > 14 ? "…" : ""}` : `${t("common.add").toLowerCase()}…`}
-          </span>
-        </Row>
-        {noteOpen && (
-          <textarea
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder={t("task.note_ph")}
-            rows={3}
-            style={{
-              width: "100%",
-              padding: "12px 14px",
-              fontSize: 14,
-              border: "1.5px solid var(--ink-10)",
-              borderRadius: "var(--radius-md)",
-              background: "var(--paper-warm)",
-              outline: "none",
-              fontFamily: "inherit",
-              resize: "vertical",
-              minHeight: 70,
-              marginTop: 2,
-            }}
-          />
+            <span
+              style={{
+                fontSize: 12,
+                fontWeight: 600,
+                color: note ? "var(--ink-80)" : "var(--ink-40)",
+                letterSpacing: "-0.005em",
+              }}
+            >
+              {note ? `${note.slice(0, 14)}${note.length > 14 ? "…" : ""}` : `${t("common.add").toLowerCase()}…`}
+            </span>
+          </Row>
+          {noteOpen && (
+            <textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder={t("task.note_ph")}
+              rows={3}
+              style={{
+                width: "100%",
+                padding: "12px 14px",
+                fontSize: 14,
+                border: "1.5px solid var(--ink-10)",
+                borderRadius: "var(--radius-md)",
+                background: "var(--paper-warm)",
+                outline: "none",
+                fontFamily: "inherit",
+                resize: "vertical",
+                minHeight: 70,
+                marginTop: 2,
+              }}
+            />
+          )}
+          </>
         )}
 
         {saveError && (

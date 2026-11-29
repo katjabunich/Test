@@ -121,7 +121,7 @@ export const DICT = {
     h_next:     { ru: "Дальше",             en: "Next up" },
     h_week_short:{ ru: "На неделе",         en: "This week" },
     overdue_count:{ ru: "просрочено",       en: "overdue" },
-    empty_fresh: { ru: "Чисто. Добавь первое дело — кнопкой плюса внизу.", en: "Clean slate. Tap the + button below to add your first task." },
+    empty_fresh: { ru: "Чисто. Добавь дело — кнопкой плюса внизу.", en: "Clean slate. Tap the + button below to add your first task." },
     empty_done_pre:{ ru: "Свободно на сегодня. На неделе ещё ",  en: "All clear today. " },
     empty_done_post:{ ru: " — найдёшь во вкладке «Задачи».",     en: " more this week — see the Tasks tab." },
 
@@ -143,6 +143,18 @@ export const DICT = {
     waiting_title:    { ru: "Ждут своего часа",          en: "Waiting for later" },
     move_to_today:    { ru: "На сегодня",                en: "Do today" },
     moved_snack:      { ru: "Перенесено на сегодня ✓",   en: "Moved to today ✓" },
+
+    /* Places model (lib/plan.ts): today / week / later */
+    empty_pick:       { ru: "На сегодня пока пусто. Возьми что-нибудь из недели — кнопкой «Сегодня» на задаче.", en: "Nothing for today yet. Pick something from the week below." },
+    empty_all_done:   { ru: "На сегодня всё. Можно выдохнуть.", en: "All done for today. Breathe out." },
+    week_more:        { ru: "ещё {n}",                   en: "{n} more" },
+    later_line:       { ru: "Потом · {n}",               en: "Later · {n}" },
+    moved_later_one:  { ru: "{n} задача уехала в «Потом».", en: "{n} task moved to Later." },
+    moved_later_few:  { ru: "{n} задачи уехали в «Потом».", en: "{n} tasks moved to Later." },
+    moved_later_many: { ru: "{n} задач уехали в «Потом».",  en: "{n} tasks moved to Later." },
+    moved_later_see:  { ru: "Посмотреть",                en: "Have a look" },
+    daily_meta:       { ru: "каждый день",               en: "every day" },
+    daily_streak:     { ru: "{n} дн. подряд",            en: "{n} days in a row" },
   },
 
   /* ──────────── Tasks ──────────── */
@@ -170,6 +182,20 @@ export const DICT = {
        Two forms for the Russian verb: 1/21/31… ждёт, otherwise ждут. */
     sub_waiting_one:  { ru: "{n} ждёт своего часа", en: "{n} waiting for later" },
     sub_waiting_many: { ru: "{n} ждут своего часа", en: "{n} waiting for later" },
+
+    tab_week:     { ru: "На неделе",      en: "This week" },
+    tab_later:    { ru: "Потом",          en: "Later" },
+    later_hint:   { ru: "Сюда сами переезжают задачи, которые пролежали две недели. Без дат и без спешки — вернуть можно в один тап.", en: "Tasks that sat for two weeks move here by themselves. No dates, no rush — one tap brings them back." },
+    empty_later:  { ru: "В «Потом» пусто.", en: "Nothing in Later." },
+    pick_today:   { ru: "Сегодня",        en: "Today" },
+    swipe_week:   { ru: "На неделю",      en: "To week" },
+    swipe_later:  { ru: "Потом",          en: "Later" },
+    moved_today:  { ru: "На сегодня",     en: "For today" },
+    moved_week:   { ru: "На неделю",      en: "To this week" },
+    moved_later:  { ru: "В «Потом»",      en: "To Later" },
+    due_today:    { ru: "срок сегодня",   en: "due today" },
+    due_tomorrow: { ru: "срок завтра",    en: "due tomorrow" },
+    due_by:       { ru: "срок {date}",    en: "due {date}" },
   },
 
   /* ──────────── Habits ──────────── */
@@ -335,8 +361,8 @@ export const DICT = {
     name_ph:       { ru: "Что нужно сделать?", en: "What needs doing?" },
     sphere_label:  { ru: "Сфера",            en: "Sphere" },
     sphere_none:   { ru: "Без сферы",        en: "No sphere" },
-    date_label:    { ru: "Срок",             en: "Due date" },
-    date_none:     { ru: "Без даты",         en: "No due date" },
+    date_label:    { ru: "Есть срок",        en: "Has a deadline" },
+    date_none:     { ru: "нет",              en: "none" },
     do_today:      { ru: "Сделать сегодня",  en: "Do today" },
     note_label:    { ru: "Заметка",          en: "Note" },
     note_ph:       { ru: "Подробности",      en: "Details" },
@@ -350,6 +376,12 @@ export const DICT = {
     repeat_monthly:{ ru: "Каждый месяц",     en: "Monthly" },
     delete_confirm: { ru: "Удалить задачу?", en: "Delete this task?" },
     save_failed:    { ru: "Не удалось сохранить. Попробуй ещё раз.", en: "Couldn't save. Try again." },
+    place_label:   { ru: "Когда",            en: "When" },
+    place_today:   { ru: "Сегодня",          en: "Today" },
+    place_week:    { ru: "На неделе",        en: "This week" },
+    place_later:   { ru: "Потом",            en: "Later" },
+    more:          { ru: "Ещё: сфера, повтор, напоминание", en: "More: sphere, repeat, reminder" },
+    daily_hint:    { ru: "Будет строкой в «Сегодня» каждый день. Отметила — готово, в полночь сбрасывается. Пропущенные дни не копятся.", en: "Shows as a row on Today every day. Check it off; it resets at midnight. Missed days never pile up." },
   },
 
   /* ──────────── Date helpers ──────────── */

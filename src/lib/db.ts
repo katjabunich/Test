@@ -26,6 +26,9 @@ export async function fetchSpheres(): Promise<Sphere[]> {
 
 /* ──────────────── Tasks ──────────────── */
 
+/** Every open task. Which of them are "today", "this week" or "later"
+    is decided on the client with the phone's clock (lib/plan.ts) — the
+    server (UTC on Vercel) must not pick the day. */
 export async function fetchTasks(): Promise<Task[]> {
   const user = await requireUser();
   const supabase = await createClient();
@@ -34,52 +37,9 @@ export async function fetchTasks(): Promise<Task[]> {
     .select("*")
     .eq("user_id", user.id)
     .is("completed_at", null)
-    .order("due_date", { ascending: true, nullsFirst: false })
-    .order("created_at", { ascending: true });
+    .order("created_at", { ascending: false });
   if (error) {
     console.error("fetchTasks:", error);
-    return [];
-  }
-  return (data ?? []) as Task[];
-}
-
-/** Tasks that should appear on the Today screen:
-    overdue (due_date < today) OR due today OR do_today flagged. */
-export async function fetchTodayTasks(): Promise<Task[]> {
-  const user = await requireUser();
-  const supabase = await createClient();
-  const t = today();
-  const { data, error } = await supabase
-    .from("tasks")
-    .select("*")
-    .eq("user_id", user.id)
-    .is("completed_at", null)
-    .or(`due_date.lte.${t},do_today.eq.true`)
-    .order("due_date", { ascending: true, nullsFirst: false })
-    .order("created_at", { ascending: true });
-  if (error) {
-    console.error("fetchTodayTasks:", error);
-    return [];
-  }
-  return (data ?? []) as Task[];
-}
-
-/** Open tasks in the next N days (excluding today). */
-export async function fetchUpcomingTasks(days = 7): Promise<Task[]> {
-  const user = await requireUser();
-  const supabase = await createClient();
-  const t = today();
-  const end = addDays(t, days);
-  const { data, error } = await supabase
-    .from("tasks")
-    .select("*")
-    .eq("user_id", user.id)
-    .is("completed_at", null)
-    .gt("due_date", t)
-    .lte("due_date", end)
-    .order("due_date", { ascending: true });
-  if (error) {
-    console.error("fetchUpcomingTasks:", error);
     return [];
   }
   return (data ?? []) as Task[];
@@ -89,7 +49,7 @@ export async function fetchUpcomingTasks(days = 7): Promise<Task[]> {
     Cheap head-only count used by the Today progress bar. Note: dates in
     this app are local-day strings computed on whatever machine runs the
     code (see lib/date.ts); the server's midnight is the pragmatic
-    boundary here, consistent with fetchTodayTasks using server today(). */
+    boundary here. */
 export async function fetchTodayCompletedCount(): Promise<number> {
   const user = await requireUser();
   const supabase = await createClient();
