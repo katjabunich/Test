@@ -167,10 +167,10 @@ export function SectionLabel({
     <div
       style={{
         fontFamily: "var(--font-display)",
-        fontSize: 13,
+        fontSize: 15,
         fontWeight: 800,
-        color: "var(--ink-40)",
-        letterSpacing: "0.06em",
+        color: "var(--ink-60)",
+        letterSpacing: "0.04em",
         textTransform: "uppercase",
         ...style,
       }}

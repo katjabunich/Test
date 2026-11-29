@@ -2,9 +2,8 @@ import {
   fetchHabits,
   fetchRecentHabitLogs,
   fetchSpheres,
+  fetchTasks,
   fetchTodayCompletedCount,
-  fetchTodayTasks,
-  fetchUpcomingTasks,
 } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import TodayView from "./TodayView";
@@ -20,13 +19,12 @@ export const viewport = {
 
 export default async function TodayPage() {
   const user = await requireUser();
-  const [todayTasks, upcomingTasks, spheres, habits, logs, doneToday] =
+  const [tasks, spheres, habits, logs, doneToday] =
     await Promise.all([
-      fetchTodayTasks(),
-      fetchUpcomingTasks(7),
+      fetchTasks(),
       fetchSpheres(),
       fetchHabits(),
-      fetchRecentHabitLogs(7),
+      fetchRecentHabitLogs(60),
       fetchTodayCompletedCount(),
     ]);
 
@@ -38,8 +36,7 @@ export default async function TodayPage() {
 
   return (
     <TodayView
-      todayTasks={todayTasks}
-      upcomingTasks={upcomingTasks}
+      tasks={tasks}
       spheres={spheres}
       habits={habits}
       logs={logs}
