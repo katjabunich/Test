@@ -13,10 +13,10 @@ import { placeOf, sortWeek } from "@/lib/plan";
 
 type Tab = "week" | "later";
 
-/** «Задачи» — everything there is, in two places:
-    «На неделе» (the fresh pool, with today's picks on top) and «Потом»
-    (tasks that sat for two weeks, or were sent there by hand). There is
-    no overdue group and no dates to fall behind. */
+/** «Задачи» — everything that is NOT on Today, in two places:
+    «На неделе» (the fresh pool) and «Потом» (tasks that sat for two
+    weeks, or were sent there by hand). Today's tasks live on Today only,
+    so no list repeats another and the counts match across screens. */
 export default function TasksView({
   tasks,
   spheres,
@@ -37,30 +37,28 @@ export default function TasksView({
     if (search.get("new") === "1") {
       setEditing(null);
       setModalOpen(true);
-      router.replace("/tasks", { scroll: false });
+      router.replace(window.location.pathname, { scroll: false });
     }
   }, [search, router]);
 
   const todayIso = today();
 
-  const { todays, week, later, counts } = useMemo(() => {
-    const todays: Task[] = [];
+  const { week, later, counts } = useMemo(() => {
     const week: Task[] = [];
     const later: Task[] = [];
     const counts = { week: 0, later: 0 };
     for (const task of tasks) {
       const place = placeOf(task, todayIso);
+      if (place === "today") continue;
       // Tab counts ignore the sphere filter — they say what exists.
-      if (place === "later") counts.later++;
-      else counts.week++;
+      counts[place]++;
       if (filter && task.sphere_id !== filter) continue;
-      if (place === "today") todays.push(task);
-      else if (place === "week") week.push(task);
+      if (place === "week") week.push(task);
       else later.push(task);
     }
     // «Потом»: most recently arrived first.
     later.sort((a, b) => b.created_at.localeCompare(a.created_at));
-    return { todays, week: sortWeek(week, todayIso), later, counts };
+    return { week: sortWeek(week, todayIso), later, counts };
   }, [tasks, filter, todayIso]);
 
   const sphereById = useMemo(() => {
@@ -74,8 +72,7 @@ export default function TasksView({
     const m = new Map<string, number>();
     tasks.forEach((task) => {
       if (!task.sphere_id) return;
-      const isLater = placeOf(task, todayIso) === "later";
-      if ((tab === "later") !== isLater) return;
+      if (placeOf(task, todayIso) !== tab) return;
       m.set(task.sphere_id, (m.get(task.sphere_id) ?? 0) + 1);
     });
     return m;
@@ -88,13 +85,9 @@ export default function TasksView({
     setModalOpen(true);
   };
 
-  const groups: { key: string; label: string | null; items: Task[]; pick: boolean }[] =
-    tab === "week"
-      ? [
-          { key: "today", label: t("tasks.h_today"), items: todays, pick: false },
-          { key: "week", label: todays.length ? t("tasks.h_week") : null, items: week, pick: true },
-        ]
-      : [{ key: "later", label: null, items: later, pick: true }];
+  const groups: { key: string; label: string | null; items: Task[]; pick: boolean }[] = [
+    { key: tab, label: null, items: tab === "week" ? week : later, pick: true },
+  ];
   const visibleGroups = groups.filter((g) => g.items.length > 0);
 
   return (
@@ -132,13 +125,13 @@ export default function TasksView({
                 className="tap"
                 style={{
                   flex: 1,
-                  padding: "11px 0",
+                  minHeight: 46,
                   borderRadius: 999,
                   border: "none",
                   background: on ? "#FFFFFF" : "transparent",
                   boxShadow: on ? "0 1px 4px rgba(105,74,50,0.14)" : "none",
                   color: on ? "var(--ink-strong)" : "var(--ink-60)",
-                  fontSize: 14.5,
+                  fontSize: 16.5,
                   fontWeight: on ? 800 : 700,
                   letterSpacing: "-0.01em",
                   cursor: "pointer",
@@ -156,7 +149,7 @@ export default function TasksView({
           <div
             style={{
               padding: "12px 4px 0",
-              fontSize: 13.5,
+              fontSize: 15,
               fontWeight: 600,
               color: "var(--ink-60)",
               lineHeight: 1.45,
@@ -186,7 +179,9 @@ export default function TasksView({
             active={filter === null}
             onClick={() => setFilter(null)}
           />
-          {spheres.map((s) => (
+          {spheres
+            .filter((s) => (countBySphere.get(s.id) ?? 0) > 0 || filter === s.id)
+            .map((s) => (
             <FilterChip
               key={s.id}
               label={s.name}
@@ -208,7 +203,7 @@ export default function TasksView({
               padding: "28px 22px",
               textAlign: "center",
               color: "var(--ink-60)",
-              fontSize: 14.5,
+              fontSize: 16,
               fontWeight: 600,
               lineHeight: 1.5,
             }}
@@ -267,7 +262,6 @@ export default function TasksView({
         task={editing}
         spheres={spheres}
         defaultSphereId={filter}
-        defaultPlace={tab}
       />
     </>
   );
@@ -305,7 +299,8 @@ function FilterChip({
       onClick={onClick}
       className="tap"
       style={{
-        padding: "8px 14px",
+        minHeight: 44,
+        padding: "0 16px",
         borderRadius: 999,
         flexShrink: 0,
         background: bg,
@@ -329,7 +324,7 @@ function FilterChip({
       )}
       <span
         style={{
-          fontSize: 13,
+          fontSize: 15,
           fontWeight: 700,
           color: "var(--ink-strong)",
           letterSpacing: "-0.01em",
@@ -340,7 +335,7 @@ function FilterChip({
       <span
         className="tnum"
         style={{
-          fontSize: 12.5,
+          fontSize: 14,
           fontWeight: 700,
           color: active ? "var(--ink)" : "var(--ink-40)",
           opacity: active ? 0.55 : 0.8,

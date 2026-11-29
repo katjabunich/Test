@@ -73,20 +73,32 @@ export default function DailyRow({
         aria-pressed={optimistic}
         aria-label={habit.name}
         style={{
-          width: 26,
-          height: 26,
-          borderRadius: 13,
-          border: `2.5px solid ${optimistic ? "var(--terra)" : strong}`,
-          background: optimistic ? "var(--terra)" : "transparent",
+          width: 44,
+          height: 44,
+          margin: -9,
           padding: 0,
+          border: "none",
+          background: "transparent",
           cursor: "pointer",
           flexShrink: 0,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          transition: "background 200ms var(--ease-out)",
         }}
       >
+        <span
+          style={{
+            width: 26,
+            height: 26,
+            borderRadius: 13,
+            border: `2.5px solid ${optimistic ? "var(--terra)" : strong}`,
+            background: optimistic ? "var(--terra)" : "transparent",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            transition: "background 200ms var(--ease-out)",
+          }}
+        >
         {optimistic && (
           <svg width="13" height="13" viewBox="0 0 12 12" fill="none" className="check-pop">
             <path
@@ -98,11 +110,12 @@ export default function DailyRow({
             />
           </svg>
         )}
+        </span>
       </button>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div
           style={{
-            fontSize: 16,
+            fontSize: 17,
             fontWeight: 700,
             color: "var(--ink-strong)",
             letterSpacing: "-0.01em",
@@ -114,7 +127,7 @@ export default function DailyRow({
         </div>
         <div
           className="tnum"
-          style={{ fontSize: 12, fontWeight: 600, color: "var(--ink-40)", marginTop: 6 }}
+          style={{ fontSize: 14, fontWeight: 600, color: "var(--ink-60)", marginTop: 6 }}
         >
           {t("today.daily_meta")}
           {shownStreak >= 2 && ` · ${t("today.daily_streak", { n: shownStreak })}`}

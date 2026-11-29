@@ -145,9 +145,9 @@ export const DICT = {
     moved_snack:      { ru: "Перенесено на сегодня ✓",   en: "Moved to today ✓" },
 
     /* Places model (lib/plan.ts): today / week / later */
-    empty_pick:       { ru: "На сегодня пока пусто. Возьми что-нибудь из недели — кнопкой «Сегодня» на задаче.", en: "Nothing for today yet. Pick something from the week below." },
+    empty_pick:       { ru: "На сегодня пока пусто. Возьми что-нибудь из недели — кнопкой «+ сегодня».", en: "Nothing for today yet. Pick something from the week below." },
     empty_all_done:   { ru: "На сегодня всё. Можно выдохнуть.", en: "All done for today. Breathe out." },
-    week_more:        { ru: "ещё {n}",                   en: "{n} more" },
+    week_more:        { ru: "Показать ещё {n}",                   en: "{n} more" },
     later_line:       { ru: "Потом · {n}",               en: "Later · {n}" },
     moved_later_one:  { ru: "{n} задача уехала в «Потом».", en: "{n} task moved to Later." },
     moved_later_few:  { ru: "{n} задачи уехали в «Потом».", en: "{n} tasks moved to Later." },
@@ -185,9 +185,10 @@ export const DICT = {
 
     tab_week:     { ru: "На неделе",      en: "This week" },
     tab_later:    { ru: "Потом",          en: "Later" },
-    later_hint:   { ru: "Сюда сами переезжают задачи, которые пролежали две недели. Без дат и без спешки — вернуть можно в один тап.", en: "Tasks that sat for two weeks move here by themselves. No dates, no rush — one tap brings them back." },
+    later_hint:   { ru: "Сюда сами переезжают задачи, которые пролежали две недели. Без дат и без спешки.", en: "Tasks that sat for two weeks move here by themselves. No dates, no rush — one tap brings them back." },
     empty_later:  { ru: "В «Потом» пусто.", en: "Nothing in Later." },
-    pick_today:   { ru: "Сегодня",        en: "Today" },
+    pick_today:   { ru: "сегодня",        en: "today" },
+    from_yesterday: { ru: "со вчера",     en: "from yesterday" },
     swipe_week:   { ru: "На неделю",      en: "To week" },
     swipe_later:  { ru: "Потом",          en: "Later" },
     moved_today:  { ru: "На сегодня",     en: "For today" },
@@ -236,7 +237,7 @@ export const DICT = {
 
   /* ──────────── Date picker ──────────── */
   datepick: {
-    title:    { ru: "Срок задачи",      en: "Pick a date" },
+    title:    { ru: "Когда",            en: "When" },
     today:    { ru: "Сегодня",          en: "Today" },
     tomorrow: { ru: "Завтра",           en: "Tomorrow" },
     weekend:  { ru: "В выходные",       en: "Weekend" },
@@ -377,10 +378,12 @@ export const DICT = {
     delete_confirm: { ru: "Удалить задачу?", en: "Delete this task?" },
     save_failed:    { ru: "Не удалось сохранить. Попробуй ещё раз.", en: "Couldn't save. Try again." },
     place_label:   { ru: "Когда",            en: "When" },
-    place_today:   { ru: "Сегодня",          en: "Today" },
-    place_week:    { ru: "На неделе",        en: "This week" },
-    place_later:   { ru: "Потом",            en: "Later" },
-    more:          { ru: "Ещё: сфера, повтор, напоминание", en: "More: sphere, repeat, reminder" },
+    when_today:    { ru: "Сегодня",          en: "Today" },
+    when_tomorrow: { ru: "Завтра",           en: "Tomorrow" },
+    when_week:     { ru: "На неделе",        en: "This week" },
+    when_later:    { ru: "Потом",            en: "Later" },
+    when_date:     { ru: "Дата…",            en: "Date…" },
+    more:          { ru: "Сфера, повтор, напоминание", en: "Sphere, repeat, reminder" },
     daily_hint:    { ru: "Будет строкой в «Сегодня» каждый день. Отметила — готово, в полночь сбрасывается. Пропущенные дни не копятся.", en: "Shows as a row on Today every day. Check it off; it resets at midnight. Missed days never pile up." },
   },
 

@@ -37,8 +37,10 @@ export default function BottomNav() {
   const right = TABS.slice(2);
 
   function handleNew() {
-    const sep = pathname.includes("?") ? "&" : "?";
-    router.push(`${pathname}${sep}new=1`);
+    /* Only Today and Tasks know how to open the new-task sheet; from
+       anywhere else (Stats, Settings) the plus goes to Today. */
+    const base = pathname === "/tasks" || pathname.startsWith("/preview") ? pathname : "/";
+    router.push(`${base}?new=1`);
   }
 
   return (
@@ -102,7 +104,8 @@ export default function BottomNav() {
             aria-label={tab.id}
             className="tap"
             style={{
-              minWidth: 48,
+              minWidth: 64,
+              minHeight: 44,
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
@@ -119,7 +122,7 @@ export default function BottomNav() {
             />
             <span
               style={{
-                fontSize: 10.5,
+                fontSize: 12,
                 fontWeight: 700,
                 letterSpacing: "0.01em",
                 lineHeight: 1,

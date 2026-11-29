@@ -85,7 +85,7 @@ export default function TodayView({
     if (search.get("new") === "1") {
       setEditing(null);
       setModalOpen(true);
-      router.replace("/", { scroll: false });
+      router.replace(window.location.pathname, { scroll: false });
     }
   }, [search, router]);
 
@@ -168,7 +168,10 @@ export default function TodayView({
     } catch { /* see above */ }
   }
 
-  const totalToday = todayTasks.length + doneToday;
+  /* The counter counts what is on screen: tasks and daily rows alike. */
+  const dailiesDone = habitsToday.filter((h) => doneTodaySet.has(h.id)).length;
+  const doneCount = doneToday + dailiesDone;
+  const totalToday = todayTasks.length + doneToday + habitsToday.length;
   const weekShown = weekOpen ? weekTasks : weekTasks.slice(0, WEEK_PREVIEW);
   const weekHidden = weekTasks.length - weekShown.length;
   const nothingToday = todayTasks.length === 0 && habitsToday.length === 0;
@@ -386,9 +389,9 @@ export default function TodayView({
                 display: "flex",
                 alignItems: "center",
                 gap: 12,
-                fontSize: 13,
-                fontWeight: 600,
-                color: "var(--ink-40)",
+                fontSize: 15,
+                fontWeight: 700,
+                color: "var(--ink-60)",
               }}
             >
               <div
@@ -405,13 +408,13 @@ export default function TodayView({
                     height: "100%",
                     borderRadius: 999,
                     background: "linear-gradient(90deg, #C4673F, #D9A05B)",
-                    width: `${Math.round((doneToday / totalToday) * 100)}%`,
+                    width: `${Math.round((doneCount / totalToday) * 100)}%`,
                     transition: "width 600ms var(--ease-out)",
                   }}
                 />
               </div>
               <span className="tnum" style={{ flexShrink: 0 }}>
-                {doneToday} {t("today.progress_of")} {totalToday}
+                {doneCount} {t("today.progress_of")} {totalToday}
               </span>
             </div>
           </div>
@@ -433,7 +436,7 @@ export default function TodayView({
                 onClick={dismissMoved}
                 style={{
                   flex: 1,
-                  fontSize: 14,
+                  fontSize: 15.5,
                   fontWeight: 700,
                   color: "var(--ink-strong)",
                   textDecoration: "none",
@@ -454,9 +457,10 @@ export default function TodayView({
                   border: "none",
                   background: "transparent",
                   color: "var(--ink-40)",
-                  fontSize: 20,
+                  fontSize: 22,
                   lineHeight: 1,
-                  padding: "4px 8px",
+                  width: 44,
+                  height: 44,
                   cursor: "pointer",
                 }}
               >
@@ -475,7 +479,7 @@ export default function TodayView({
                 padding: "26px 22px",
                 textAlign: "center",
                 color: "var(--ink-60)",
-                fontSize: 14.5,
+                fontSize: 16,
                 fontWeight: 600,
                 lineHeight: 1.5,
               }}
@@ -540,7 +544,7 @@ export default function TodayView({
                 style={quietRowStyle}
               >
                 <span className="tnum">{t("today.week_more", { n: weekHidden })}</span>
-                <Icons.ChevronDown size={16} stroke="currentColor" strokeWidth={2.2} />
+                <Icons.ChevronDown size={18} stroke="currentColor" strokeWidth={2.2} />
               </button>
             )}
           </div>
@@ -548,10 +552,10 @@ export default function TodayView({
 
         {/* «Потом» — always one visible line, so nothing is ever "gone". */}
         {laterCount > 0 && (
-          <div style={{ padding: "14px 20px 0" }}>
-            <Link href="/tasks?tab=later" className="tap" style={{ ...quietRowStyle, marginTop: 0, textDecoration: "none" }}>
+          <div style={{ padding: "6px 20px 0" }}>
+            <Link href="/tasks?tab=later" className="tap" style={{ ...quietRowStyle, textDecoration: "none" }}>
               <span className="tnum">{t("today.later_line", { n: laterCount })}</span>
-              <Icons.Chevron size={16} stroke="currentColor" strokeWidth={2.2} />
+              <Icons.Chevron size={18} stroke="currentColor" strokeWidth={2.2} />
             </Link>
           </div>
         )}
@@ -562,7 +566,6 @@ export default function TodayView({
         onClose={() => setModalOpen(false)}
         task={editing}
         spheres={spheres}
-        defaultPlace="today"
       />
       <HabitEditModal
         open={!!editingHabit}
@@ -574,17 +577,17 @@ export default function TodayView({
 }
 
 const quietRowStyle: React.CSSProperties = {
-  width: "100%",
-  marginTop: 8,
-  display: "flex",
+  /* A plain text link, not a box — it must not read as an empty slot. */
+  marginTop: 6,
+  minHeight: 44,
+  display: "inline-flex",
   alignItems: "center",
-  justifyContent: "space-between",
-  padding: "13px 16px",
-  borderRadius: "var(--radius-lg)",
-  border: "1.5px dashed var(--ink-10)",
+  gap: 6,
+  padding: "0 4px",
+  border: "none",
   background: "transparent",
   color: "var(--ink-60)",
-  fontSize: 14,
+  fontSize: 15.5,
   fontWeight: 700,
   letterSpacing: "-0.005em",
   cursor: "pointer",

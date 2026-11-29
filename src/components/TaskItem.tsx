@@ -4,7 +4,13 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import type { Sphere, Task } from "@/lib/data";
 import { completeTask, updateTask } from "@/lib/actions";
 import { fromIsoDate, today as todayIso } from "@/lib/date";
-import { daysBetween, swipeAway, toToday, type PlacePatch } from "@/lib/plan";
+import {
+  daysBetween,
+  swipeAway,
+  toToday,
+  wasPickedYesterday,
+  type PlacePatch,
+} from "@/lib/plan";
 import { feedbackTaskComplete } from "@/lib/feedback";
 import { useT, useLang, useMonths, useWeekdaysShort } from "@/lib/i18n/client";
 import type { Lang } from "@/lib/i18n/dict";
@@ -18,9 +24,9 @@ const REVEAL_HINT = 56; // px at which the action label appears at full opacity
 const AXIS_LOCK = 8; // px of movement that locks the gesture to one axis
 const VERTICAL_GIVE = 14; // vertical movement allowed before we cancel the swipe
 
-/** Deadline meta. There is no "overdue" wording: today's deadline is
-    called out, an upcoming one shows its day, a past one is just a
-    quiet date. */
+/** Date meta — only for a day that is still ahead. Today needs no
+    label (the row is already on Today) and a past day is never shown:
+    there is no "overdue" wording anywhere. */
 function dueLabel(
   due: string | null,
   today: string,
@@ -28,18 +34,14 @@ function dueLabel(
   weekdays: readonly string[],
   months: readonly string[],
   t: (k: string, vars?: Record<string, string | number>) => string,
-): { text: string; strong: boolean } | null {
-  if (!due) return null;
-  if (due === today) return { text: t("tasks.due_today"), strong: true };
+): string | null {
+  if (!due || due <= today) return null;
   const d = fromIsoDate(due);
   const diff = daysBetween(today, due);
-  if (diff === 1) return { text: t("tasks.due_tomorrow"), strong: false };
-  if (diff > 1 && diff <= 6) {
-    return { text: t("tasks.due_by", { date: weekdays[d.getDay()] }), strong: false };
-  }
+  if (diff === 1) return t("common.tomorrow");
+  if (diff <= 6) return weekdays[d.getDay()];
   const month = lang === "ru" ? months[d.getMonth()].slice(0, 3) : months[d.getMonth()];
-  const date = lang === "en" ? `${month} ${d.getDate()}` : `${d.getDate()} ${month}`;
-  return { text: diff > 0 ? t("tasks.due_by", { date }) : date, strong: false };
+  return lang === "en" ? `${month} ${d.getDate()}` : `${d.getDate()} ${month}`;
 }
 
 /** Task row per «Рассвет» A2: sphere-tinted card (white mixed with the
@@ -58,7 +60,7 @@ export default function TaskItem({
   task: Task;
   sphere: Sphere | null;
   onEdit?: (task: Task) => void;
-  /** Show the «+ сегодня» button (rows in «На неделе» / «Потом»). */
+  /** Show the «+ на сегодня» button (rows in «На неделе» / «Потом»). */
   showPick?: boolean;
 }) {
   const t = useT();
@@ -69,7 +71,9 @@ export default function TaskItem({
   const [optimisticDeferred, setOptimisticDeferred] = useState(false);
   const [isPending, startTransition] = useTransition();
   const today = todayIso();
-  const due = dueLabel(task.due_date, today, lang, weekdaysShort, months, t);
+  const due =
+    dueLabel(task.due_date, today, lang, weekdaysShort, months, t) ??
+    (wasPickedYesterday(task, today) ? t("tasks.from_yesterday") : null);
   const away = swipeAway(task, today);
   const sphereColor = sphere?.color ?? "var(--ink-40)";
 
@@ -128,6 +132,7 @@ export default function TaskItem({
       exact previous place. */
   function move(patch: PlacePatch, snackText: string) {
     const before: PlacePatch = {
+      due_date: task.due_date,
       today_date: task.today_date,
       active_since: task.active_since ?? undefined,
       later: task.later,
@@ -149,7 +154,6 @@ export default function TaskItem({
   }
 
   function handleDefer() {
-    if (!away) return;
     move(away.patch, t(away.to === "later" ? "tasks.moved_later" : "tasks.moved_week"));
   }
 
@@ -205,11 +209,6 @@ export default function TaskItem({
       }
       moved.current = true;
       // Light resistance past commit threshold so the row doesn't run away.
-      // No right-swipe on a row that can't be moved away (deadline today).
-      if (deltaX > 0 && !away) {
-        setDx(0);
-        return;
-      }
       const sign = Math.sign(deltaX);
       const absMoved = Math.abs(deltaX);
       const dampened =
@@ -231,7 +230,7 @@ export default function TaskItem({
       // Swipe left → complete. Animate the row out to the left.
       setDx(-window.innerWidth);
       handleComplete();
-    } else if (dx >= COMMIT_THRESHOLD && away) {
+    } else if (dx >= COMMIT_THRESHOLD) {
       // Swipe right → defer. Animate to the right.
       setDx(window.innerWidth);
       handleDefer();
@@ -294,7 +293,7 @@ export default function TaskItem({
         position: "relative",
         borderRadius: "var(--radius-lg)",
         overflow: "hidden",
-        maxHeight: 140,
+        maxHeight: 180,
         transformOrigin: "top center",
       }}
     >
@@ -344,7 +343,7 @@ export default function TaskItem({
                     letterSpacing: "-0.005em",
                   }}
                 >
-                  {t(away?.to === "later" ? "tasks.swipe_later" : "tasks.swipe_week")}
+                  {t(away.to === "later" ? "tasks.swipe_later" : "tasks.swipe_week")}
                 </span>
               </>
             )}
@@ -389,22 +388,36 @@ export default function TaskItem({
         onClick={handleComplete}
         disabled={isPending || optimisticDone || optimisticDeferred}
         aria-label="Отметить выполненной"
-        className={optimisticDone ? "check-glow" : undefined}
+        /* 44pt hit area around a 26pt visual circle — the negative
+           margin keeps the row's layout exactly as before. */
         style={{
-          width: 26,
-          height: 26,
-          borderRadius: 13,
-          border: `2.5px solid ${optimisticDone ? "var(--terra)" : sphereMuted}`,
-          background: optimisticDone ? "var(--terra)" : "transparent",
+          width: 44,
+          height: 44,
+          margin: -9,
           padding: 0,
+          border: "none",
+          background: "transparent",
           cursor: "pointer",
           flexShrink: 0,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          transition: "background 200ms var(--ease-out)",
         }}
       >
+        <span
+          className={optimisticDone ? "check-glow" : undefined}
+          style={{
+            width: 26,
+            height: 26,
+            borderRadius: 13,
+            border: `2.5px solid ${optimisticDone ? "var(--terra)" : sphereMuted}`,
+            background: optimisticDone ? "var(--terra)" : "transparent",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            transition: "background 200ms var(--ease-out)",
+          }}
+        >
         {optimisticDone && (
           <svg
             width="13"
@@ -423,12 +436,13 @@ export default function TaskItem({
             />
           </svg>
         )}
+        </span>
       </button>
 
       <div style={{ flex: 1, minWidth: 0 }}>
         <div
           style={{
-            fontSize: 16,
+            fontSize: 17,
             fontWeight: 700,
             color: "var(--ink-strong)",
             letterSpacing: "-0.01em",
@@ -437,7 +451,7 @@ export default function TaskItem({
             /* Up to two lines — a task you can't read is a task you
                can't do. */
             display: "-webkit-box",
-            WebkitLineClamp: 2,
+            WebkitLineClamp: 3,
             WebkitBoxOrient: "vertical",
             overflow: "hidden",
             overflowWrap: "anywhere",
@@ -454,7 +468,7 @@ export default function TaskItem({
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 5,
-                  fontSize: 12,
+                  fontSize: 14,
                   fontWeight: 600,
                   color: sphereMuted,
                   letterSpacing: "-0.005em",
@@ -478,19 +492,19 @@ export default function TaskItem({
               <span
                 className="tnum"
                 style={{
-                  fontSize: 12,
-                  fontWeight: due.strong ? 800 : 600,
-                  color: due.strong ? "var(--terra)" : "var(--ink-40)",
+                  fontSize: 14,
+                  fontWeight: 600,
+                  color: "var(--ink-60)",
                   letterSpacing: "-0.005em",
                 }}
               >
-                {due.text}
+                {due}
               </span>
             )}
             {task.recurrence && (
               <>
                 <span style={{ color: "var(--ink-20)", fontSize: 12 }}>·</span>
-                <span style={{ fontSize: 11, color: "var(--ink-40)" }}>↻</span>
+                <span style={{ fontSize: 14, color: "var(--ink-60)" }}>↻</span>
               </>
             )}
             {task.remind_at && !task.reminded_at && (
@@ -498,7 +512,7 @@ export default function TaskItem({
                 <span style={{ color: "var(--ink-20)", fontSize: 12 }}>·</span>
                 <span
                   aria-label="Напоминание включено"
-                  style={{ fontSize: 11, color: "var(--ink-40)" }}
+                  style={{ fontSize: 13, color: "var(--ink-60)" }}
                 >
                   🔔
                 </span>
@@ -518,20 +532,21 @@ export default function TaskItem({
             flexShrink: 0,
             display: "inline-flex",
             alignItems: "center",
-            gap: 4,
-            padding: "8px 12px",
+            gap: 2,
+            minHeight: 44,
+            padding: "0 12px 0 8px",
             borderRadius: 999,
             border: "1.5px solid rgba(196,103,63,0.35)",
             background: "#FFFFFF",
             color: "var(--terra)",
-            fontSize: 12.5,
+            fontSize: 14,
             fontWeight: 800,
             letterSpacing: "-0.005em",
             cursor: "pointer",
             whiteSpace: "nowrap",
           }}
         >
-          <Icons.Sun size={14} stroke="currentColor" strokeWidth={2.2} />
+          <Icons.Plus size={15} stroke="currentColor" strokeWidth={2.6} />
           {t("tasks.pick_today")}
         </button>
       )}

@@ -1,9 +1,9 @@
 /* Where a task lives — the whole model in one place.
 
    Three places, no concept of "overdue" anywhere:
-   - "today": the user picked it for today (today_date === today) or it
-     has a deadline that falls today. Yesterday's unfinished picks do NOT
-     carry over — Today starts clean every morning.
+   - "today": the user picked it for today (today_date === today) or its
+     date (due_date) is today. Yesterday's unfinished picks do NOT carry
+     over — Today starts clean every morning.
    - "week" («На неделе»): fresh tasks, the pool the user picks from.
    - "later" («Потом»): a task that sat in the pool for LATER_AFTER_DAYS
      moves here by itself; the user can also send it here by hand. No
@@ -65,6 +65,7 @@ export function wasPickedYesterday(task: Placeable, today: string): boolean {
    them, so they can never disagree about what «Потом» means. */
 
 export type PlacePatch = {
+  due_date?: string | null;
   today_date?: string | null;
   active_since?: string;
   later?: boolean;
@@ -84,32 +85,56 @@ export function toLater(): PlacePatch {
   return { today_date: null, later: true };
 }
 
-/** The patch that puts a task in `place`. */
-export function moveTo(place: Place, today: string): PlacePatch {
-  if (place === "today") return toToday(today);
-  if (place === "week") return toWeek(today);
-  return toLater();
+/* ──────────────── «Когда» ────────────────
+   The one question the task sheet asks. A date is not a separate
+   "deadline" concept — it is just another answer to "when": the task
+   waits in the week pool and shows up on Today on its day. */
+
+export type When = "today" | "tomorrow" | "week" | "later" | "date";
+
+export function whenOf(
+  task: Placeable,
+  today: string,
+): { when: When; date: string | null } {
+  const place = placeOf(task, today);
+  if (place === "today") return { when: "today", date: null };
+  if (task.due_date && task.due_date > today && !task.later) {
+    return task.due_date === addDays(today, 1)
+      ? { when: "tomorrow", date: task.due_date }
+      : { when: "date", date: task.due_date };
+  }
+  return { when: place === "later" ? "later" : "week", date: null };
+}
+
+export function whenPatch(when: When, date: string | null, today: string): PlacePatch {
+  if (when === "tomorrow") date = addDays(today, 1);
+  if ((when === "tomorrow" || when === "date") && date && date > today) {
+    return { due_date: date, today_date: null, active_since: today, later: false };
+  }
+  if (when === "week") return { due_date: null, ...toWeek(today) };
+  if (when === "later") return { due_date: null, ...toLater() };
+  return { due_date: null, ...toToday(today) };
 }
 
 /** What swiping a row right does: one step away from "now".
-    today → week, week → later, later → back to week. A task whose
-    deadline is today cannot be swiped away (null) — its date is changed
-    on purpose in the sheet, never by a stray gesture. */
+    today → week, week → later, later → back to week. */
 export function swipeAway(
   task: Placeable,
   today: string,
-): { to: Place; patch: PlacePatch } | null {
+): { to: Place; patch: PlacePatch } {
   const place = placeOf(task, today);
   if (place === "today") {
-    if (task.due_date === today) return null;
-    return { to: "week", patch: toWeek(today) };
+    // Not today after all: drop today's date too, or it would stay put.
+    return task.due_date === today
+      ? { to: "week", patch: { due_date: null, ...toWeek(today) } }
+      : { to: "week", patch: toWeek(today) };
   }
   if (place === "week") return { to: "later", patch: toLater() };
   return { to: "week", patch: toWeek(today) };
 }
 
-/** Default reminder for a deadline: the evening before, or the morning
-    of the day itself when the deadline is today/tomorrow-too-late.
+/** Default reminder for a dated task: the evening before, or the
+    morning of the day itself when the evening has already gone.
     Returns a local Date; null if that moment has already passed. */
 export function defaultDeadlineReminder(due: string, now: Date): Date | null {
   const d = fromIsoDate(due);
